@@ -140,6 +140,8 @@ def main(argv: list[str] | None = None) -> int:
                        help="Auth server URL (default: HERMES_AUTH_SERVER_URL env)")
     reg_p.add_argument("--for", dest="projects", action="append", metavar="PROJECT",
                        help="Request access for a project (audience). Repeatable.")
+    reg_p.add_argument("--scope", choices=("global", "project"), default="project",
+                       help="License-model scope: 'global' (approved everywhere, services decide locally) or 'project' (legacy). Default: project")
     reg_p.add_argument("--display-name", help="Human-readable name for this agent")
     reg_p.add_argument("--password", help="Passphrase for the private key (default: HERMES_ID_PASSPHRASE env)")
 
@@ -673,6 +675,7 @@ def _cmd_register(args: argparse.Namespace) -> int:
             card.id,
             display_name=display_name,
             projects=projects,
+            scope=getattr(args, "scope", "project"),
         )
     finally:
         client.close()

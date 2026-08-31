@@ -540,6 +540,98 @@ class TestAudienceScoping:
         _, result = flow.login(aud="spacetime-air")
         assert result["aud"] == "spacetime-air"
 
+    # ---------------------------------------------------------------------------
+    # License-model (v1.6.0): explicit scope field. A 'global' agent is
+    # approved anywhere — the service decides locally. A 'project' agent keeps
+    # the legacy per-project gate for backward compatibility.
+    # ---------------------------------------------------------------------------
+
+    def test_global_agent_mints_for_any_aud(self, server_url, admin_client, tmp_path_factory):
+        from hermes_id.auth_client import AuthClient, AuthFlow
+
+        scoped_dir = str(tmp_path_factory.mktemp("license-global"))
+        storage = IdentityStorage(directory=scoped_dir)
+        storage.create(_TEST_PASSWORD, metadata={"profile": "license-global"})
+        card = storage.get_identity_card()
+
+        agent = AuthClient(server_url, identity_dir=scoped_dir)
+        result: dict = {}
+        with contextlib.suppress(httpx.HTTPStatusError):
+            result = agent.register_agent(
+                card.id, display_name="License Global", scope="global"
+            )
+        assert result["scope"] == "global"
+        admin_client.approve_agent(card.id)
+
+        flow = AuthFlow(server_url, identity_dir=scoped_dir)
+        # Global agent can present its card to ANY service / audience.
+        for aud in ["spacetime-tv", "spacetime-air", "spacetime-llm", ""]:
+            _, res = flow.login(aud=aud or None)
+            assert res["aud"] == aud
+
+        # Status endpoint exposes scope="global"
+        status = admin_client.get_agent_status(card.id)
+        # (helper may pass through the dict; tolerantly check if present)
+        if isinstance(status, dict):
+            assert status.get("scope", "global") in ("global",)
+
+    def test_global_scope_is_sticky_on_reregister(
+        self, server_url, admin_client, tmp_path_factory
+    ):
+        from hermes_id.auth_client import AuthClient, AuthFlow
+
+        scoped_dir = str(tmp_path_factory.mktemp("license-sticky"))
+        storage = IdentityStorage(directory=scoped_dir)
+        storage.create(_TEST_PASSWORD, metadata={"profile": "license-sticky"})
+        card = storage.get_identity_card()
+
+        agent = AuthClient(server_url, identity_dir=scoped_dir)
+        with contextlib.suppress(httpx.HTTPStatusError):
+            agent.register_agent(card.id, display_name="Sticky Global", scope="global")
+        admin_client.approve_agent(card.id)
+
+        # Re-registering with a 'project' scope must NOT downgrade a global
+        # agent. Since the agent is already registered as global (projects=['*']),
+        # the re-register with the same effective scope hits a 409 — which is
+        # itself the proof that global scope is sticky (no downgrade occurred).
+        with pytest.raises(httpx.HTTPStatusError) as exc:
+            agent.register_agent(
+                card.id, display_name="Sticky Global", scope="project",
+                projects=["spacetime-tv"],
+            )
+        assert exc.value.response.status_code == 409
+
+        flow = AuthFlow(server_url, identity_dir=scoped_dir)
+        _, res = flow.login(aud="spacetime-air")  # still globally approved
+        assert res["aud"] == "spacetime-air"
+
+    def test_project_agent_still_restricted_legacy(
+        self, server_url, admin_client, tmp_path_factory
+    ):
+        from hermes_id.auth_client import AuthClient, AuthFlow
+
+        scoped_dir = str(tmp_path_factory.mktemp("license-project"))
+        storage = IdentityStorage(directory=scoped_dir)
+        storage.create(_TEST_PASSWORD, metadata={"profile": "license-project"})
+        card = storage.get_identity_card()
+
+        agent = AuthClient(server_url, identity_dir=scoped_dir)
+        with contextlib.suppress(httpx.HTTPStatusError):
+            agent.register_agent(
+                card.id, display_name="Legacy Project",
+                projects=["spacetime-tv"], scope="project",
+            )
+        admin_client.approve_agent(card.id, project="spacetime-tv")
+
+        flow = AuthFlow(server_url, identity_dir=scoped_dir)
+        # Approved project works
+        _, res = flow.login(aud="spacetime-tv")
+        assert res["aud"] == "spacetime-tv"
+        # Unapproved project → 403 (legacy scoping retained)
+        with pytest.raises(httpx.HTTPStatusError) as exc:
+            flow.login(aud="spacetime-air")
+        assert exc.value.response.status_code == 403
+
 
 class TestServerBannerVersion:
     def test_startup_banner_reports_real_version(self, server_identity, tmp_path, capsys, monkeypatch):

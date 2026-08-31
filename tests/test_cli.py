@@ -505,7 +505,7 @@ class TestDispatcherBranches:
             def __init__(self, *a, **kw):
                 pass
 
-            def register_agent(self, did, display_name=None, projects=None):
+            def register_agent(self, did, display_name=None, projects=None, **kwargs):
                 self._did = did
                 return {"status": "pending", "projects": projects or []}
 
@@ -528,7 +528,7 @@ class TestDispatcherBranches:
             def __init__(self, *a, **kw):
                 pass
 
-            def register_agent(self, did, display_name=None, projects=None):
+            def register_agent(self, did, display_name=None, projects=None, **kwargs):
                 captured["did"] = did
                 captured["projects"] = projects
                 captured["display_name"] = display_name
@@ -560,7 +560,7 @@ class TestDispatcherBranches:
             def __init__(self, *a, **kw):
                 pass
 
-            def register_agent(self, did, display_name=None, projects=None):
+            def register_agent(self, did, display_name=None, projects=None, **kwargs):
                 return {"status": "approved", "projects": ["spacetime-tv"]}
 
             def close(self):

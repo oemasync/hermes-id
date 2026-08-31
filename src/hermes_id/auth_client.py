@@ -265,6 +265,7 @@ class AuthClient:
         identity_card: str | None = None,
         display_name: str = "",
         projects: list[str] | None = None,
+        scope: str = "project",
         metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Register this agent with the auth server.
@@ -275,11 +276,13 @@ class AuthClient:
             display_name: Human-readable name for the agent.
             projects: Requested project audiences this agent wants access to.
                 Approvers filter by these; scoped admin keys enforce them.
+            scope: \"global\" (license model — approved everywhere, services
+                decide locally) or \"project\" (legacy per-project approval).
             metadata: Optional metadata dict.
 
         Returns::
 
-            {"did": "did:hermes:...", "status": "pending", "projects": [...], "message": "..."}
+            {"did": "did:hermes:...", "status": "pending", "projects": [...], "scope": "global", "message": "..."}
         """
         if identity_card is None:
             identity_card = self.get_identity_card_json()
@@ -291,6 +294,7 @@ class AuthClient:
                 "identity_card": identity_card,
                 "display_name": display_name,
                 "projects": projects or [],
+                "scope": scope,
                 "metadata": metadata or {},
             },
         )

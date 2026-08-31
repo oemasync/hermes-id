@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.6.0 — 2026-08-31 (license model: one license everywhere)
+
+### Changed — per-DID (global) approval replaces per-project gating
+
+The auth server no longer rejects a token request just because the requested
+`aud` is not in the agent's approved project list. Approval now means “this
+DID card-holder is real and approved” — a `global`-scope agent may present its
+card to any service and request any audience. Each **service decides locally**
+whether a given DID may act (see `sdk.verify_token_offline`, which keeps
+checking `aud` when the app passes its project name).
+
+### Added — `scope` field on agents (`global` | `project`)
+
+- New agents default to `scope='project'` unless they explicitly register
+  `--scope global` (or register with no projects, which the migration treats
+  as global — matching the *pre-existing* behavior where an empty approved
+  projects list never gated `/authenticate`).
+- A `global` agent's projects list is normalized to `['*']` — the marker that
+  “approved everywhere”.
+- `scope` is sticky: once global, re-registering as project-scoped does not
+  downgrade (the re-register is a 409 — no silent privilege loss).
+- `GET /agents`, `GET /agents/{did}` and the register response now include
+  `scope`.
+- CLI: `hermes-id register --scope global|project`.
+- No silent escalation: previously-approved agents with `projects=[]` were
+  **already** able to mint for any audience (the old empty-list guard skipped
+  the check); codifying them as `scope='global'` documents existing behavior.
+
+### Added — legacy `project` scope kept for backward compatibility
+
+Agents registered with explicit projects (e.g. `spacetime-rpm`, `spacetime-tv`)
+keep `scope='project'` and their tokens were always aud-restricted to those
+projects. Nothing changes for them.
+
 ## 1.5.1 — 2026-08-05 (health-endpoint fixes)
 
 ### Added — AuthClient context-manager support

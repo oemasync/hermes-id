@@ -169,7 +169,8 @@ class RegisterRequest(BaseModel):
     did: str
     identity_card: str
     display_name: str = ""
-    projects: list[str] = []  # requested project audiences (approval scoping)
+    projects: list[str] = []  # requested project audiences (legacy approval scoping)
+    scope: str = "project"  # "global" (license model) or "project" (legacy)
     metadata: dict[str, Any] = field(default_factory=dict)
 
 class AgentStatus(BaseModel):
@@ -180,6 +181,8 @@ class AgentStatus(BaseModel):
     updated_at: str = ""
     approved_at: str = ""
     metadata: dict[str, Any] = field(default_factory=dict)
+    projects: list[str] = []
+    scope: str = "project"  # "global" (license model) or "project" (legacy)
 
 class RevokeRequest(BaseModel):
     token: str
@@ -471,9 +474,29 @@ class AuthServer:
 
         with contextlib.suppress(sqlite3.OperationalError):
             conn.execute("ALTER TABLE agents ADD COLUMN projects TEXT DEFAULT '[]'")
-        conn.execute("""
+        # v1.6.0 migration: license-model scope — 'global' (approved anywhere,
+        # services decide locally) vs 'project' (legacy per-project approval).
+        # Agents that were approved with no project list were ALREADY treated
+        # as global (the old aud gate skipped when approved_projects was
+        # empty), so this codifies existing behavior rather than escalating.
+        with contextlib.suppress(sqlite3.OperationalError):
+            conn.execute("ALTER TABLE agents ADD COLUMN scope TEXT DEFAULT 'project'")
+        conn.execute(
+            """
+            UPDATE agents
+               SET scope = 'global'
+             WHERE scope != 'global'
+               AND (
+                     (projects IS NULL OR projects = '[]' OR projects = '[*]')
+                     OR scope = 'global'
+                   )
+            """
+        )
+        conn.execute(
+            """
             CREATE INDEX IF NOT EXISTS idx_agents_status ON agents(status)
-        """)
+            """
+        )
         conn.commit()
         conn.close()
 
@@ -746,7 +769,7 @@ class AuthServer:
             conn = self._db_connect()
             try:
                 row = conn.execute(
-                    "SELECT status, projects FROM agents WHERE did = ?", (req.did,)
+                    "SELECT status, projects, scope FROM agents WHERE did = ?", (req.did,)
                 ).fetchone()
             finally:
                 conn.close()
@@ -762,17 +785,22 @@ class AuthServer:
                     f"Agent status is '{row[0]}'. Admin must approve first.",
                 )
 
-            # 6.5 Audience scoping — the requested aud must be within the
-            # agent's APPROVED projects. Otherwise an agent approved for one
-            # project could mint tokens scoped for any other project,
-            # defeating the per-project approval workflow.
-            approved_projects = json.loads(row[1]) if row[1] else []
-            if req.aud and approved_projects and req.aud not in approved_projects:
-                raise HTTPException(
-                    403,
-                    f"Agent is not approved for project '{req.aud}'. "
-                    f"Approved projects: {', '.join(approved_projects)}",
-                )
+            # 6.5 License-model authorization. Approval means "this DID is a
+            # real, approved card-holder". A 'global' agent may present its
+            # card to any service and request any audience; each service
+            # decides locally whether that DID may act. Legacy 'project'
+            # scoped agents (pre-1.6.0, e.g. spacetime-rpm) keep their
+            # narrow per-project gate for backward compatibility — they may
+            # only mint tokens for projects they were approved for.
+            agent_scope = row[2] or "project"
+            agent_projects = json.loads(row[1]) if row[1] else []
+            if agent_scope == "project":
+                if req.aud and agent_projects and req.aud not in agent_projects:
+                    raise HTTPException(
+                        403,
+                        f"Agent is not approved for project '{req.aud}'. "
+                        f"Approved projects: {', '.join(agent_projects)}",
+                    )
 
             # 7. Verify challenge signature
             challenge = challenge_entry["challenge"]
@@ -967,7 +995,7 @@ class AuthServer:
                 # Fetch page
                 offset = (page - 1) * page_size
                 rows = conn.execute(
-                    f"SELECT did, status, display_name, registered_at, updated_at, approved_at, metadata, projects FROM agents {where_clause} ORDER BY registered_at DESC LIMIT ? OFFSET ?",
+                    f"SELECT did, status, display_name, registered_at, updated_at, approved_at, metadata, projects, scope FROM agents {where_clause} ORDER BY registered_at DESC LIMIT ? OFFSET ?",
                     params + [page_size, offset],
                 ).fetchall()
 
@@ -982,6 +1010,7 @@ class AuthServer:
                         "approved_at": row[5],
                         "metadata": json.loads(row[6]) if row[6] else {},
                         "projects": json.loads(row[7]) if row[7] else [],
+                        "scope": row[8] or "project",
                     })
             finally:
                 conn.close()
@@ -1013,6 +1042,17 @@ class AuthServer:
             if not verify_identity_card(card):
                 raise HTTPException(400, "Identity card self-signature is invalid")
 
+            # License-model normalization: a 'global' agent is approved
+            # anywhere; projects list becomes the '*' marker (services decide
+            # locally whether a given DID may act). Legacy 'project' scope keeps
+            # the requested project list.
+            scope = req.scope if req.scope in ("global", "project") else "project"
+            effective_projects = (
+                ["*"] if scope == "global" else sorted(set(req.projects))
+            )
+            is_global = "*" in effective_projects
+            merged_scope = scope
+
             conn = self._db_connect()
             try:
                 # Check if already registered — if so, MERGE the requested
@@ -1020,12 +1060,19 @@ class AuthServer:
                 # adds the projects it wants). Growing the project scope
                 # resets an approved agent to pending for re-approval.
                 existing = conn.execute(
-                    "SELECT status, projects FROM agents WHERE did = ?", (req.did,)
+                    "SELECT status, projects, scope FROM agents WHERE did = ?", (req.did,)
                 ).fetchone()
                 if existing:
                     existing_projects = json.loads(existing[1]) if existing[1] else []
-                    merged = sorted(set(existing_projects) | set(req.projects))
-                    if merged == existing_projects:
+                    existing_scope = existing[2] or "project"
+                    # Global scope is sticky: once global, always global
+                    merged_scope = "global" if (is_global or existing_scope == "global") else "project"
+                    merged = (
+                        ["*"] if merged_scope == "global"
+                        else sorted(set(existing_projects) | set(req.projects))
+                    )
+                    scope_changed = existing_scope != merged_scope
+                    if merged == existing_projects and not scope_changed:
                         raise HTTPException(
                             409,
                             f"Agent already registered with status '{existing[0]}'",
@@ -1033,8 +1080,8 @@ class AuthServer:
                     now = datetime.now(UTC).isoformat()
                     new_status = "pending" if existing[0] == "approved" else existing[0]
                     conn.execute(
-                        "UPDATE agents SET projects = ?, status = ?, updated_at = ? WHERE did = ?",
-                        (json.dumps(merged), new_status, now, req.did),
+                        "UPDATE agents SET projects = ?, status = ?, scope = ?, updated_at = ? WHERE did = ?",
+                        (json.dumps(merged), new_status, merged_scope, now, req.did),
                     )
                     conn.commit()
                     conn_status = new_status
@@ -1046,26 +1093,27 @@ class AuthServer:
                 else:
                     now = datetime.now(UTC).isoformat()
                     conn.execute(
-                        """INSERT INTO agents (did, identity_card, status, display_name, registered_at, updated_at, metadata, projects)
-                           VALUES (?, ?, 'pending', ?, ?, ?, ?, ?)""",
-                        (req.did, req.identity_card, req.display_name, now, now, json.dumps(req.metadata), json.dumps(req.projects)),
+                        """INSERT INTO agents (did, identity_card, status, display_name, registered_at, updated_at, metadata, projects, scope)
+                           VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?)""",
+                        (req.did, req.identity_card, req.display_name, now, now, json.dumps(req.metadata), json.dumps(effective_projects), scope),
                     )
                     conn.commit()
                     conn_status = "pending"
                     conn_message = "Agent registered. Awaiting admin approval."
-                    merged = req.projects
+                    merged = effective_projects
             finally:
                 conn.close()
 
             self._log.info(
-                "Agent registered: DID=%s display_name='%s' projects=%s",
-                req.did, req.display_name, merged,
+                "Agent registered: DID=%s display_name='%s' projects=%s scope=%s",
+                req.did, req.display_name, merged, merged_scope if existing else scope,
             )
 
             return {
                 "did": req.did,
                 "status": conn_status,
                 "projects": merged,
+                "scope": merged_scope if existing else scope,
                 "message": conn_message,
             }
 
@@ -1098,12 +1146,19 @@ class AuthServer:
                     )
 
                 agent_projects = self._agent_projects(conn, did)
-                if scope and not (set(agent_projects) & scope):
+                agent_is_global = "*" in agent_projects
+                if scope and not (set(agent_projects) & scope) and not agent_is_global:
                     raise HTTPException(
                         403,
                         f"Scoped admin key cannot administer agents for projects {sorted(agent_projects)}",
                     )
-                if project and project not in agent_projects:
+                # License model: a 'global' agent (projects=['*']) can be
+                # approved for any audience — the service decides locally.
+                if (
+                    project
+                    and not agent_is_global
+                    and project not in agent_projects
+                ):
                     raise HTTPException(
                         403,
                         f"Agent did not request project '{project}' (requested {sorted(agent_projects)})",
@@ -1146,12 +1201,17 @@ class AuthServer:
                     )
 
                 agent_projects = self._agent_projects(conn, did)
-                if scope and not (set(agent_projects) & scope):
+                agent_is_global = "*" in agent_projects
+                if scope and not (set(agent_projects) & scope) and not agent_is_global:
                     raise HTTPException(
                         403,
                         f"Scoped admin key cannot administer agents for projects {sorted(agent_projects)}",
                     )
-                if project and project not in agent_projects:
+                if (
+                    project
+                    and not agent_is_global
+                    and project not in agent_projects
+                ):
                     raise HTTPException(
                         403,
                         f"Agent did not request project '{project}' (requested {sorted(agent_projects)})",
@@ -1181,7 +1241,7 @@ class AuthServer:
             conn = self._db_connect()
             try:
                 row = conn.execute(
-                    "SELECT did, status, display_name, registered_at, updated_at, approved_at, metadata, projects FROM agents WHERE did = ?",
+                    "SELECT did, status, display_name, registered_at, updated_at, approved_at, metadata, projects, scope FROM agents WHERE did = ?",
                     (did,),
                 ).fetchone()
             finally:
@@ -1191,7 +1251,8 @@ class AuthServer:
                 raise HTTPException(404, "Agent not found")
 
             agent_projects = json.loads(row[7]) if row[7] else []
-            if scope and not (set(agent_projects) & scope):
+            agent_is_global = "*" in agent_projects
+            if scope and not (set(agent_projects) & scope) and not agent_is_global:
                 raise HTTPException(403, "Scoped admin key cannot view this agent")
 
             return {
@@ -1203,6 +1264,7 @@ class AuthServer:
                 "approved_at": row[5],
                 "metadata": json.loads(row[6]) if row[6] else {},
                 "projects": agent_projects,
+                "scope": row[8] or "project",
             }
 
         @app.delete("/agents/{did}")
