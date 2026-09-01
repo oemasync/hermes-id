@@ -7,12 +7,13 @@ import time
 
 import httpx
 import pytest
+from fixtures import TEST_PASSPHRASE
 
 from hermes_id.auth_client import AuthClient
 from hermes_id.crypto import _b64
 from hermes_id.storage import IdentityStorage
 
-_TEST_PASSWORD = "hermes-id-test-password-2026"
+_TEST_PASSWORD = TEST_PASSPHRASE
 
 # Set the test password in the environment so AuthClient can find it
 os.environ["HERMES_ID_PASSPHRASE"] = _TEST_PASSWORD

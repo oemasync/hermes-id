@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 import pytest
+from fixtures import TEST_PASSPHRASE
 
 from hermes_id.identity import IdentityCard
 
@@ -100,7 +101,7 @@ class TestCLIIntegration:
 
     def test_01_init_and_status(self, identity_dir):
         """Initialize identity and check status."""
-        password = "super-secure-password-1234!"
+        password = TEST_PASSPHRASE
         result = _run("init", "--dir", identity_dir, input_text=f"{password}\n{password}\n")
         print(result.stdout, result.stderr)
         assert result.returncode == 0
@@ -117,7 +118,7 @@ class TestCLIIntegration:
 
     def test_02_show_and_export(self, identity_dir):
         """Show identity card and export as JSON."""
-        password = "another-strong-password!"
+        password = TEST_PASSPHRASE
         _run("init", "--dir", identity_dir, input_text=f"{password}\n{password}\n")
         assert Path(identity_dir, "identity.json").exists()
 
@@ -142,7 +143,7 @@ class TestCLIIntegration:
 
     def test_03_verify_own_card(self, identity_dir):
         """Verify identity card against itself."""
-        password = "verify-test-password!"
+        password = TEST_PASSPHRASE
         _run("init", "--dir", identity_dir, input_text=f"{password}\n{password}\n")
 
         card_path = os.path.join(identity_dir, "identity.json")
@@ -152,7 +153,7 @@ class TestCLIIntegration:
 
     def test_04_sign_and_verify(self, identity_dir):
         """Sign a file and verify the signature."""
-        password = "sign-test-password!"
+        password = TEST_PASSPHRASE
         _run("init", "--dir", identity_dir, input_text=f"{password}\n{password}\n")
 
         # Create a test file
@@ -176,7 +177,7 @@ class TestCLIIntegration:
 
     def test_05_verify_rejects_tampered(self, identity_dir):
         """Verification should fail on tampered file."""
-        password = "tamper-test-password!"
+        password = TEST_PASSPHRASE
         _run("init", "--dir", identity_dir, input_text=f"{password}\n{password}\n")
 
         # Create and sign

@@ -13,12 +13,13 @@ import time
 
 import pytest
 from fastapi.testclient import TestClient
+from fixtures import TEST_PASSPHRASE
 
 from hermes_id.crypto import _b64
 from hermes_id.server import AuthServer, RateLimiter, run_server, verify_auth_token
 from hermes_id.storage import IdentityStorage
 
-_TEST_PASSWORD = "hermes-id-edge-test-password"
+_TEST_PASSWORD = TEST_PASSPHRASE
 
 
 @pytest.fixture(autouse=True)

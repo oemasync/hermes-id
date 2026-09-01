@@ -11,6 +11,7 @@ import struct
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from fixtures import TEST_PASSPHRASE
 
 from hermes_id.crypto import (
     CHALLENGE_SIZE,
@@ -129,7 +130,7 @@ class TestKeyEncryption:
     def test_encrypt_decrypt_roundtrip(self, keypair):
         private, _ = keypair
         der = serialize_private_key(private)
-        password = "correct-horse-battery-staple-1234!"
+        password = TEST_PASSPHRASE
         encrypted = encrypt_key(der, password)
         assert encrypted != der
         assert len(encrypted) > len(der)  # has salt + nonce + tag overhead
@@ -184,7 +185,7 @@ class TestKeyEncryption:
 
         private, _ = keypair
         der = serialize_private_key(private)
-        password = "params-test-password"
+        password = TEST_PASSPHRASE
         salt = os.urandom(16)
         nonce = os.urandom(12)
         unusual = (2**10, 8, 1)  # tiny scrypt cost — definitely != code default (2^17)
@@ -249,7 +250,7 @@ class TestKeyEncryption:
 
         private, _ = keypair
         der = serialize_private_key(private)
-        password = "portability-test-password"
+        password = TEST_PASSPHRASE
         for kdf, name in ((_KDF_ARGON2, "argon2id"), (_KDF_SCRYPT, "scrypt"), (_KDF_PBKDF2, "pbkdf2")):
             salt = os.urandom(16)
             nonce = os.urandom(12)

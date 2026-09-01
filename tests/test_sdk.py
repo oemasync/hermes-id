@@ -22,6 +22,7 @@ from pathlib import Path
 
 import httpx
 import pytest
+from fixtures import TEST_PASSPHRASE
 
 from hermes_id.auth_client import AuthClient
 from hermes_id.identity import IdentityCard, create_identity
@@ -35,7 +36,7 @@ from hermes_id.sdk import (
 )
 from hermes_id.storage import IdentityStorage
 
-_TEST_PASSWORD = "hermes-id-test-password-2026"  # same as test_server.py — identities decrypt under either module's env
+_TEST_PASSWORD = TEST_PASSPHRASE
 _ADMIN_KEY = "sdk-test-admin-key"
 
 

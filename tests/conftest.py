@@ -7,6 +7,7 @@ Shared test helpers: keypair generation, identity cards, temp directories.
 import tempfile
 
 import pytest
+from fixtures import TEST_PASSPHRASE
 
 from hermes_id.crypto import (
     generate_keypair,
@@ -47,7 +48,7 @@ def storage(tmp_identity_dir):
 @pytest.fixture
 def created_identity(storage):
     """Create a fully initialized identity in a temp directory."""
-    password = "test-passphrase-1234-strong!"
+    password = TEST_PASSPHRASE
     card = storage.create(password, metadata={"profile": "test"})
     return storage, password, card
 

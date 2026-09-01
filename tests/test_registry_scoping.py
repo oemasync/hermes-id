@@ -19,11 +19,12 @@ import time
 
 import httpx
 import pytest
+from fixtures import TEST_PASSPHRASE
 
 from hermes_id.auth_client import AuthClient
 from hermes_id.storage import IdentityStorage
 
-_TEST_PASSWORD = "hermes-id-test-password-2026"  # same as test_server.py
+_TEST_PASSWORD = TEST_PASSPHRASE
 _GLOBAL_KEY = "registry-global-admin-key"
 _TV_KEY = "registry-scoped-tv-key"       # scoped to spacetime-tv
 _AIR_KEY = "registry-scoped-air-key"     # scoped to spacetime-air
