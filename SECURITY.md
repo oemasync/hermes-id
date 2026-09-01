@@ -49,7 +49,7 @@ In scope (this repo):
 
 - `src/hermes_id/` — key generation, storage encryption, handshake
   protocol, auth server endpoints, token issuance/verification
-- The Hermes plugin bridge (`plugins/hermes-id/`)
+- The Hermes plugin bridge (`plugin/`)
 - Build / release pipeline (`.github/workflows/`)
 
 Out of scope (report to the respective project):

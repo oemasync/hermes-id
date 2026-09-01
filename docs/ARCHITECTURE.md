@@ -207,7 +207,7 @@ src/hermes_id/
 ├── handshake.py    # HandshakeProtocol — state machine + TCP transport
 └── cli.py          # argparse CLI dispatcher
 
-plugins/hermes-id/
+plugin/
 ├── __init__.py     # Hermes plugin (self-contained, shells to CLI)
 └── plugin.yaml     # Plugin metadata
 ```

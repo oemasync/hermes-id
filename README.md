@@ -106,10 +106,8 @@ in an access control system.
 hermes-id ships with a Hermes Agent plugin. After installation:
 
 ```bash
-# Install the plugin
-mkdir -p ~/.hermes/plugins/hermes-id
-cp plugins/hermes-id/* ~/.hermes/plugins/hermes-id/
-hermes plugins enable hermes-id
+# Install the plugin (properly registered + enabled)
+hermes plugins install omiinaya/hermes-auth-plugin --enable
 
 # Or via symlink (development)
 make plugin-symlink

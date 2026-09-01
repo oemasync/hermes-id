@@ -103,9 +103,9 @@ skip_covered = false
 [tool.ruff.lint.per-file-ignores]
 # Negative tests intentionally assert that *some* exception is raised
 "tests/*" = ["B017", "BLE001"]
-# Hermes plugins live in hyphenated dirs (plugins/hermes-id/) — not importable
-# as normal Python modules, so N999 (invalid module name) doesn't apply.
-"plugins/*" = ["N999"]
+# Hermes plugin lives in a hyphenated dir (plugin/) — not importable
+# as a normal Python module, so N999 (invalid module name) doesn't apply.
+"plugin/*" = ["N999"]
 # Examples use FastAPI's canonical `Depends()`-in-default idiom — B008
 # doesn't apply to FastAPI dependencies.
 "examples/*" = ["B008"]

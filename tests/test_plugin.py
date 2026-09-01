@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-_PLUGIN_FILE = Path(__file__).parent.parent / "plugins" / "hermes-id" / "__init__.py"
+_PLUGIN_FILE = Path(__file__).parent.parent / "plugin" / "__init__.py"
 
 
 @pytest.fixture(scope="module")

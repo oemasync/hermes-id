@@ -45,7 +45,7 @@ make lint
   - `sdk.py` / `fastapi_middleware.py` / `fastapi_plugin.py` — app-side
     integration (offline verification, FastAPI dependency)
   - `mcp_server.py` — MCP server exposing auth tools
-- `plugins/hermes-id/` — the Hermes Agent plugin
+- `plugin/` — the Hermes Agent plugin (manifest + register contract)
 - `docs/` — architecture, protocol, integration, threat model
 - `tests/` — the test suite (529+ tests, 100% branch coverage)
 
@@ -89,15 +89,15 @@ the version lives in `pyproject.toml` / `__version__` / plugin files):
 2. Bump the version in **all four** places (they must match):
    - `pyproject.toml` (`version = ...`)
    - `src/hermes_id/__init__.py` (`__version__ = ...`)
-   - `plugins/hermes-id/plugin.yaml`
-   - `plugins/hermes-id/__init__.py` docstring
+   - `plugin/plugin.yaml`
+   - `plugin/__init__.py` docstring
 3. Push, let CI go green.
 4. Build: `.venv/bin/python -m build`
 5. Deploy (see past `release:` commits):
    - user-site PROD: `/usr/bin/python3 -m pip install --user
      --break-system-packages --force-reinstall --no-deps dist/*.whl`
    - gateway venv + spacetime-code venv (the MCP host)
-   - plugin files: `cp plugins/hermes-id/* ~/.hermes/plugins/hermes-id/`
+   - plugin: `hermes plugins install omiinaya/hermes-auth-plugin --enable`
    - restart the auth service (`su-run "systemctl restart hermes-id-auth"`)
 6. Refresh the local package index for this box/LAN:
    `make publish-local` (wraps `./scripts/publish-local.sh`, serves the

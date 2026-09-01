@@ -80,11 +80,10 @@ PLUGIN_DIR="$HERMES_HOME/plugins/hermes-id"
 if [ -d "$PLUGIN_DIR" ]; then
     info "Hermes plugin already installed at $PLUGIN_DIR"
 else
-    info "Installing Hermes plugin..."
-    mkdir -p "$HERMES_HOME/plugins/hermes-id"
-    cp "$REPO_DIR/plugins/hermes-id/"* "$PLUGIN_DIR/"
-    info "Plugin copied to $PLUGIN_DIR"
-    info "Enable with: hermes plugins enable hermes-id"
+    info "Installing Hermes plugin (registered)..."
+    hermes plugins install omiinaya/hermes-auth-plugin --enable 2>/dev/null \
+      || { mkdir -p "$PLUGIN_DIR"; cp "$REPO_DIR/plugin/"* "$PLUGIN_DIR/"; }
+    info "Plugin installed. Enable: hermes plugins enable hermes-id"
     info "Then restart: hermes gateway restart"
 fi
 

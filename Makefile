@@ -75,16 +75,14 @@ publish-local:
 	./scripts/publish-local.sh
 
 plugin-install:
-	@echo "Installing Hermes plugin..."
-	@mkdir -p ~/.hermes/plugins/hermes-id
-	@cp plugins/hermes-id/* ~/.hermes/plugins/hermes-id/
-	@hermes plugins enable hermes-id 2>/dev/null || echo "Run 'hermes plugins enable hermes-id' manually"
-	@echo "✅ Plugin installed. Restart gateway to pick up changes."
+	@echo "Installing Hermes plugin (registered)..."
+	@hermes plugins install omiinaya/hermes-auth-plugin --enable
+	@echo "✅ Plugin installed + enabled. Restart gateway to pick up changes."
 
 plugin-symlink:
 	@echo "Creating plugin symlink..."
 	@mkdir -p ~/.hermes/plugins
-	@ln -sfn $(PWD)/plugins/hermes-id ~/.hermes/plugins/hermes-id
+	@ln -sfn $(PWD)/plugin ~/.hermes/plugins/hermes-id
 	@echo "✅ Plugin symlinked. Run 'hermes plugins enable hermes-id'"
 
 example-service:
