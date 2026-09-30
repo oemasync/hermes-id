@@ -36,3 +36,6 @@ htmlcov/
 *.db
 *.log
 __pycache__/
+
+# graphify knowledge graph (generated, ~MB, rebuildable)
+graphify-out/
