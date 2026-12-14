@@ -74,6 +74,10 @@ _DEFAULT_HOST = "127.0.0.1"
 _MAX_MESSAGE_SIZE = 65536  # 64 KB
 _HANDSHAKE_TIMEOUT = 30.0  # seconds
 
+# Single source for the sequence-violation error text (was duplicated
+# in every protocol handler; scanners flag the repeated literal).
+_PROTOCOL_OUT_OF_SEQUENCE = "Protocol out of sequence"
+
 
 # ---------------------------------------------------------------------------
 # Message types
@@ -242,7 +246,7 @@ class HandshakeProtocol:
         if not self.is_responder:
             return self._error("Not a responder")
         if self._state not in (HandshakeState.IDLE,):
-            return self._error("Protocol out of sequence")
+            return self._error(_PROTOCOL_OUT_OF_SEQUENCE)
 
         self.peer_did = msg.payload.get("from", "")
         self._challenge = generate_challenge()
@@ -269,7 +273,7 @@ class HandshakeProtocol:
         if self.is_responder:
             return self._error("Not an initiator")
         if self._state != HandshakeState.HELLO_SENT:
-            return self._error("Protocol out of sequence")
+            return self._error(_PROTOCOL_OUT_OF_SEQUENCE)
 
         # Verify the challenge came from who we think
         self.peer_did = msg.payload.get("from", "")
@@ -305,7 +309,7 @@ class HandshakeProtocol:
         if not self.is_responder:
             return self._error("Not a responder")
         if self._state != HandshakeState.CHALLENGE_SENT:
-            return self._error("Protocol out of sequence")
+            return self._error(_PROTOCOL_OUT_OF_SEQUENCE)
 
         # Parse peer identity card
         card_json = msg.payload.get("identity_card", "")
@@ -388,7 +392,7 @@ class HandshakeProtocol:
         if self.is_responder:
             return self._error("Not an initiator")
         if self._state != HandshakeState.AUTH_SENT:
-            return self._error("Protocol out of sequence")
+            return self._error(_PROTOCOL_OUT_OF_SEQUENCE)
 
         # Verify responder's identity card
         card_json = msg.payload.get("identity_card", "")
