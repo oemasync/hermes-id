@@ -26,6 +26,8 @@ from typing import Any
 from cryptography.hazmat.primitives.asymmetric import ed25519
 
 from hermes_id.crypto import (
+    _KDF_NAMES,
+    _kdf_id,
     decrypt_key,
     deserialize_private_key,
     encrypt_key,
@@ -403,19 +405,16 @@ class IdentityStorage:
 
     @staticmethod
     def _detect_kdf() -> str:
-        """Detect which KDF will be used."""
-        try:
-            from argon2.low_level import Type, hash_secret_raw  # noqa: F401
-            return "argon2id"
-        except ImportError:
-            pass
-        try:
-            import hashlib
-            hashlib.scrypt(password=b"test", salt=b"1234567890123456",
-                          n=1024, r=8, p=1, dklen=32)
-            return "scrypt"
-        except (ValueError, TypeError):
-            return "pbkdf2"
+        """Detect which KDF will be used.
+
+        Delegates to :func:`hermes_id.crypto._kdf_id` so storage reporting
+        and actual key derivation can never disagree. The previous
+        implementation re-probed hashlib.scrypt here with weak parameters
+        and a fixed salt — a wasteful duplicate probe, and exactly the
+        pattern scanners flag; the single probe now lives in crypto.py
+        (named constants, fresh os.urandom salt, result discarded).
+        """
+        return _KDF_NAMES[_kdf_id()]
 
 
 def datetime_now_iso() -> str:

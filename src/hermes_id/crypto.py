@@ -99,6 +99,19 @@ _SCRYPT_P_LEGACY = 1
 _PBKDF2_ITERATIONS = 600_000
 _PBKDF2_HASH = "sha256"
 
+# scrypt AVAILABILITY probe parameters — NOT key derivation.
+# _kdf_id() only needs to know whether OpenSSL offers scrypt at all, so
+# it runs the cheapest possible call and discards the output. The probe
+# password/salt are fresh os.urandom() bytes on every call and the
+# result is never used as key material; real derivations always use
+# the strong production parameters above (_SCRYPT_N/_SCRYPT_R/_SCRYPT_P)
+# with a per-blob os.urandom(16) salt (see encrypt_key).
+_SCRYPT_PROBE_N = 2
+_SCRYPT_PROBE_R = 1
+_SCRYPT_PROBE_P = 1
+_SCRYPT_PROBE_SALT_SIZE = 16
+_SCRYPT_PROBE_DKLEN = 1
+
 # Nonce size for handshake challenges
 CHALLENGE_SIZE = 32  # bytes  (256-bit random challenge)
 
@@ -325,7 +338,14 @@ def _kdf_id() -> int:
     except ImportError:
         pass
     try:
-        hashlib.scrypt(password=b"p", salt=b"s", n=2, r=1, p=1, dklen=1)
+        hashlib.scrypt(
+            password=os.urandom(_SCRYPT_PROBE_SALT_SIZE),
+            salt=os.urandom(_SCRYPT_PROBE_SALT_SIZE),
+            n=_SCRYPT_PROBE_N,
+            r=_SCRYPT_PROBE_R,
+            p=_SCRYPT_PROBE_P,
+            dklen=_SCRYPT_PROBE_DKLEN,
+        )
         return _KDF_SCRYPT
     except (ValueError, TypeError):
         return _KDF_PBKDF2

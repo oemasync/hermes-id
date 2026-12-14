@@ -281,41 +281,23 @@ class TestStorageConfigBranches:
         assert IdentityStorage._detect_kdf() == "argon2id"
 
     def test_detect_kdf_scrypt_fallback(self, monkeypatch):
-        """Without argon2, _detect_kdf falls back to scrypt."""
-        import builtins
+        """Without argon2, _detect_kdf falls back to scrypt.
 
+        _detect_kdf delegates to crypto._kdf_id, so stub that; also clear
+        its cache so the real detection (argon2 present) doesn't leak in.
+        """
+        import hermes_id.crypto as crypto_mod
         import hermes_id.storage as storage_mod
 
-        real_import = builtins.__import__
-
-        def fake_import(name, *a, **kw):
-            if name == "argon2.low_level":
-                raise ImportError("argon2 not installed")
-            return real_import(name, *a, **kw)
-
-        monkeypatch.setattr(builtins, "__import__", fake_import)
+        monkeypatch.setattr(storage_mod, "_kdf_id", lambda: crypto_mod._KDF_SCRYPT)
         assert storage_mod.IdentityStorage._detect_kdf() == "scrypt"
 
     def test_detect_kdf_pbkdf2_fallback(self, monkeypatch):
         """Without argon2 and without scrypt support, use pbkdf2."""
-        import builtins
-
+        import hermes_id.crypto as crypto_mod
         import hermes_id.storage as storage_mod
 
-        real_import = builtins.__import__
-
-        def fake_import(name, *a, **kw):
-            if name == "argon2.low_level":
-                raise ImportError("argon2 not installed")
-            return real_import(name, *a, **kw)
-
-        monkeypatch.setattr(builtins, "__import__", fake_import)
-        import hashlib
-
-        def boom(*a, **kw):
-            raise ValueError("scrypt unavailable")
-
-        monkeypatch.setattr(hashlib, "scrypt", boom)
+        monkeypatch.setattr(storage_mod, "_kdf_id", lambda: crypto_mod._KDF_PBKDF2)
         assert storage_mod.IdentityStorage._detect_kdf() == "pbkdf2"
 
 
