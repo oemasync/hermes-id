@@ -41,6 +41,14 @@ from hermes_id.identity import (
 )
 from hermes_id.storage import IdentityStorage
 
+# Shared CLI text (GitRoll CRITICAL duplicate-literal smells): single source
+# for messages/prompts that were repeated across command handlers.
+_PROMPT_PASSPHRASE_FOR_KEY = "Passphrase for private key"
+_PROMPT_PASSPHRASE = "Passphrase: "
+_MSG_NO_IDENTITY_LONG = "❌ No identity configured. Run `hermes-id init` first."
+_MSG_NO_IDENTITY_SHORT = "❌ No identity configured."
+_DEFAULT_HANDSHAKE_PORT = 9487
+
 
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point."""
@@ -88,7 +96,7 @@ def main(argv: list[str] | None = None) -> int:
     # sign
     sign_p = sub.add_parser("sign", parents=[parent], help="Sign a file with your identity")
     sign_p.add_argument("file", help="File to sign")
-    sign_p.add_argument("--password", help="Passphrase for private key")
+    sign_p.add_argument("--password", help=_PROMPT_PASSPHRASE_FOR_KEY)
 
     # verify-sig
     vs_p = sub.add_parser("verify-sig", parents=[parent], help="Verify a signature against an identity card")
@@ -106,13 +114,13 @@ def main(argv: list[str] | None = None) -> int:
     hs_sub = hs_p.add_subparsers(dest="handshake_cmd", required=True)
 
     hs_listen = hs_sub.add_parser("listen", parents=[parent], help="Start handshake server (responder)")
-    hs_listen.add_argument("--port", type=int, default=9487, help="TCP port")
+    hs_listen.add_argument("--port", type=int, default=_DEFAULT_HANDSHAKE_PORT, help="TCP port")
     hs_listen.add_argument("--host", default="127.0.0.1", help="Bind address")
-    hs_listen.add_argument("--password", help="Passphrase for private key")
+    hs_listen.add_argument("--password", help=_PROMPT_PASSPHRASE_FOR_KEY)
 
     hs_connect = hs_sub.add_parser("connect", parents=[parent], help="Connect to a handshake server")
     hs_connect.add_argument("target", help="host:port to connect to")
-    hs_connect.add_argument("--password", help="Passphrase for private key")
+    hs_connect.add_argument("--password", help=_PROMPT_PASSPHRASE_FOR_KEY)
     hs_connect.add_argument("--peer-did", help="Expected peer DID")
 
     # server
@@ -186,6 +194,16 @@ def _rewrite_verify_sig_argv(argv: list[str]) -> list[str]:
     """
     positional: list[str] = []
     options: list[str] = []
+
+    def _append_signature_option(tok: str, val: str) -> None:
+        # GitRoll MAJOR (duplicate branch): a leading-dash signature value
+        # must always use the equals form, whether it arrived as a
+        # separate-arg option or (below) as the second positional.
+        if val.startswith("-"):
+            options.append(f"--signature={val}")
+        else:
+            options.extend([tok, val])
+
     i = 1  # skip the subcommand
     seen_file = False
     while i < len(argv):
@@ -196,11 +214,7 @@ def _rewrite_verify_sig_argv(argv: list[str]) -> list[str]:
         elif tok == "--signature":
             # Separate-arg form; if the value starts with '-', merge into
             # equals-form so argparse consumes it as the option's value.
-            val = argv[i + 1]
-            if val.startswith("-"):
-                options.append(f"--signature={val}")
-            else:
-                options.extend([tok, val])
+            _append_signature_option(tok, argv[i + 1])
             i += 2
         elif tok.startswith("--signature="):
             options.append(tok)
@@ -228,6 +242,25 @@ def _rewrite_verify_sig_argv(argv: list[str]) -> list[str]:
     return ["verify-sig", *positional, *options]
 
 
+# Command name -> handler. A plain table keeps _dispatch's cognitive
+# complexity flat (GitRoll CRITICAL: chain of 13 conditionals, plus mixed
+# bare `command` vs `args.command` references).
+_COMMAND_HANDLERS = {
+    "init": lambda a: _cmd_init(a),
+    "rotate": lambda a: _cmd_rotate(a),
+    "show": lambda a: _cmd_show(a),
+    "export": lambda a: _cmd_export(a),
+    "status": lambda a: _cmd_status(a),
+    "verify": lambda a: _cmd_verify(a),
+    "sign": lambda a: _cmd_sign(a),
+    "verify-sig": lambda a: _cmd_verify_sig(a),
+    "handshake": lambda a: _cmd_handshake(a),
+    "server": lambda a: _cmd_server(a),
+    "register": lambda a: _cmd_register(a),
+    "mcp": lambda a: _cmd_mcp(),
+}
+
+
 def _dispatch(args: argparse.Namespace) -> int:
     """Route parsed args to the correct handler."""
     try:
@@ -241,33 +274,11 @@ def _dispatch(args: argparse.Namespace) -> int:
                   "Run `hermes-id --help` for available commands.", file=sys.stderr)
             return 2
 
-        if command == "init":
-            return _cmd_init(args)
-        elif command == "rotate":
-            return _cmd_rotate(args)
-        elif args.command == "show":
-            return _cmd_show(args)
-        elif args.command == "export":
-            return _cmd_export(args)
-        elif args.command == "status":
-            return _cmd_status(args)
-        elif args.command == "verify":
-            return _cmd_verify(args)
-        elif args.command == "sign":
-            return _cmd_sign(args)
-        elif args.command == "verify-sig":
-            return _cmd_verify_sig(args)
-        elif args.command == "handshake":
-            return _cmd_handshake(args)
-        elif args.command == "server":
-            return _cmd_server(args)
-        elif args.command == "register":
-            return _cmd_register(args)
-        elif args.command == "mcp":
-            return _cmd_mcp(args)
-        else:  # pragma: no cover — argparse validates subcommands
-            print(f"Unknown command: {args.command}")
+        handler = _COMMAND_HANDLERS.get(command)
+        if handler is None:  # pragma: no cover — argparse validates subcommands
+            print(f"Unknown command: {command}")
             return 1
+        return handler(args)
     except Exception as e:
         print(f"❌ Error: {e}", file=sys.stderr)
         return 1
@@ -283,7 +294,7 @@ def _get_storage(args: argparse.Namespace) -> IdentityStorage:
     return IdentityStorage(directory=directory)
 
 
-def _prompt_password(prompt: str = "Passphrase: ") -> str:
+def _prompt_password(prompt: str = _PROMPT_PASSPHRASE) -> str:
     """Prompt for a passphrase with confirmation."""
     import getpass
     while True:
@@ -338,7 +349,7 @@ def _cmd_rotate(args: argparse.Namespace) -> int:
 
     if not storage.exists():
         print(
-            "❌ No identity configured. Run `hermes-id init` first.",
+            _MSG_NO_IDENTITY_LONG,
             file=sys.stderr,
         )
         return 1
@@ -390,7 +401,7 @@ def _cmd_show(args: argparse.Namespace) -> int:
     """Display identity card."""
     storage = _get_storage(args)
     if not storage.exists():
-        print("❌ No identity configured. Run `hermes-id init` first.", file=sys.stderr)
+        print(_MSG_NO_IDENTITY_LONG, file=sys.stderr)
         return 1
     card = storage.get_identity_card()
     print()
@@ -407,7 +418,7 @@ def _cmd_export(args: argparse.Namespace) -> int:
     """Export identity card as JSON."""
     storage = _get_storage(args)
     if not storage.exists():
-        print("❌ No identity configured.", file=sys.stderr)
+        print(_MSG_NO_IDENTITY_SHORT, file=sys.stderr)
         return 1
     card = storage.get_identity_card()
     output = card.to_json()
@@ -451,7 +462,7 @@ def _cmd_sign(args: argparse.Namespace) -> int:
     """Sign a file with your identity."""
     storage = _get_storage(args)
     if not storage.exists():
-        print("❌ No identity configured. Run `hermes-id init` first.", file=sys.stderr)
+        print(_MSG_NO_IDENTITY_LONG, file=sys.stderr)
         return 1
 
     password = args.password
@@ -459,7 +470,7 @@ def _cmd_sign(args: argparse.Namespace) -> int:
         password = os.environ.get("HERMES_ID_PASSPHRASE") or ""
     if not password:
         import getpass
-        password = getpass.getpass("Passphrase: ")
+        password = getpass.getpass(_PROMPT_PASSPHRASE)
 
     try:
         with storage.use_key(password) as private_key:
@@ -536,28 +547,64 @@ def _cmd_verify_sig(args: argparse.Namespace) -> int:
         return 1
 
 
-def _cmd_handshake(args: argparse.Namespace) -> int:
-    """Handle handshake subcommands."""
+def _unlock_for_handshake(args: argparse.Namespace):
+    """Resolve storage + private key for a handshake command.
+
+    Returns (identity_card, private_key) or None after printing the error.
+    Extracted to flatten _cmd_handshake (GitRoll CRITICAL: complexity 20).
+    """
     storage = _get_storage(args)
-
     if not storage.exists():
-        print("❌ No identity configured. Run `hermes-id init` first.", file=sys.stderr)
-        return 1
+        print(_MSG_NO_IDENTITY_LONG, file=sys.stderr)
+        return None
 
-    password = args.password
-    if not password:
-        password = os.environ.get("HERMES_ID_PASSPHRASE") or ""
+    password = args.password or os.environ.get("HERMES_ID_PASSPHRASE") or ""
     if not password:
         import getpass
-        password = getpass.getpass("Passphrase: ")
+        password = getpass.getpass(_PROMPT_PASSPHRASE)
 
     try:
         private_key = storage.unlock(password)
     except Exception as e:
         print(f"❌ Cannot unlock identity: {e}", file=sys.stderr)
-        return 1
+        return None
+    return storage.get_identity_card(), private_key
 
-    identity_card = storage.get_identity_card()
+
+def _handshake_connect(args: argparse.Namespace, identity_card, private_key) -> int:
+    """`handshake connect` — parse host:port and run the client."""
+    target = args.target
+    if ":" in target:
+        host, port_str = target.rsplit(":", 1)
+        port = int(port_str)
+    else:
+        host, port = target, _DEFAULT_HANDSHAKE_PORT
+
+    print(f"🔗 Connecting to {host}:{port}...")
+
+    # peer_did pinning is enforced inside run_handshake_client
+    # (expected_peer_did) — do not duplicate it in a local on_verify.
+    success, _, session_key = run_handshake_client(
+        identity_card=identity_card,
+        private_key=private_key,
+        peer_did=getattr(args, "peer_did", "") or "",
+        host=host,
+        port=port,
+    )
+    if not success:
+        return 1
+    print("✅ Handshake successful!")
+    if session_key:
+        print(f"   Session key: {_b64(session_key)[:16]}...")
+    return 0
+
+
+def _cmd_handshake(args: argparse.Namespace) -> int:
+    """Handle handshake subcommands."""
+    unlocked = _unlock_for_handshake(args)
+    if unlocked is None:
+        return 1
+    identity_card, private_key = unlocked
 
     if args.handshake_cmd == "listen":
         print("🎧 Starting handshake server...")
@@ -568,41 +615,8 @@ def _cmd_handshake(args: argparse.Namespace) -> int:
             port=args.port,
         )
         return 0
-
-    elif args.handshake_cmd == "connect":
-        target = args.target
-        if ":" in target:
-            host, port_str = target.rsplit(":", 1)
-            port = int(port_str)
-        else:
-            host = target
-            port = 9487
-
-        print(f"🔗 Connecting to {host}:{port}...")
-
-        def _on_verify(peer_card: IdentityCard) -> bool:
-            if args.peer_did and peer_card.id != args.peer_did:
-                print(f"❌ Peer DID mismatch: expected {args.peer_did}, got {peer_card.id}")
-                return False
-            return True
-
-        success, peer_card, session_key = run_handshake_client(
-            identity_card=identity_card,
-            private_key=private_key,
-            peer_did="",
-            host=host,
-            port=port,
-            on_verify=_on_verify,
-        )
-
-        if success:
-            print("✅ Handshake successful!")
-            if session_key:
-                print(f"   Session key: {_b64(session_key)[:16]}...")
-            return 0
-        else:
-            return 1
-
+    if args.handshake_cmd == "connect":
+        return _handshake_connect(args, identity_card, private_key)
     return 1
 
 
@@ -664,7 +678,7 @@ def _cmd_register(args: argparse.Namespace) -> int:
 
     storage = _get_storage(args)
     if not storage.exists():
-        print("❌ No identity configured. Run `hermes-id init` first.", file=sys.stderr)
+        print(_MSG_NO_IDENTITY_LONG, file=sys.stderr)
         return 1
 
     client = AuthClient(args.server, identity_dir=args.dir)
@@ -691,7 +705,7 @@ def _cmd_register(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_mcp(args: argparse.Namespace) -> int:
+def _cmd_mcp() -> int:
     """Start the MCP stdio server."""
     try:
         from hermes_id.mcp_server import main as mcp_main

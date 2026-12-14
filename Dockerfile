@@ -8,13 +8,13 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-# Copy the whole source tree (pyproject + src) and install from it.
+# Copy the whole source tree (pyproject + src), install from it, clean the
+# build tree, and create the unprivileged runtime user — all in ONE layer
+# (GitRoll MINOR: merge consecutive RUN instructions into one layer).
 COPY . /app/src-tree
-RUN pip install --no-cache-dir "/app/src-tree[server]" && rm -rf /app/src-tree
-
-# Run as an unprivileged user — an auth server holding keys/tokens should
-# not run as root. Create the runtime dirs owned by that user.
-RUN useradd --create-home --uid 10001 hermesid \
+RUN pip install --no-cache-dir "/app/src-tree[server]" \
+    && rm -rf /app/src-tree \
+    && useradd --create-home --uid 10001 hermesid \
     && mkdir -p /app/identity /app/data \
     && chown -R hermesid:hermesid /app/identity /app/data
 

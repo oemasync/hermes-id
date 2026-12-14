@@ -809,25 +809,20 @@ class TestHandshakeCli:
         assert calls["host"] == "somehost"
 
     def test_handshake_connect_peer_did_mismatch(self, created, capsys, monkeypatch):
+        """--peer-did is passed to the client pin (enforced in handshake.py).
+
+        The old CLI duplicated the check in a local on_verify; the client
+        now owns pinning, so the CLI test asserts passthrough + exit 1 when
+        the (fake) client rejects. Real DID enforcement is covered by
+        test_handshake_wrappers::test_wrong_peer_did_rejected.
+        """
         import hermes_id.cli as cli
 
-        def fake_run(**kw):
-            on_verify = kw.get("on_verify")
-            assert on_verify is not None
-            # Drive the on_verify callback with a mismatched peer card — this
-            # is the real code path that rejects a peer whose DID differs.
-            from hermes_id.identity import IdentityCard
+        seen = {}
 
-            card = IdentityCard(
-                id="did:hermes:unexpected",
-                controller="did:hermes:unexpected",
-                verification_method=[],
-                authentication=[],
-                assertion_method=[],
-                created="2026-08-04T00:00:00Z",
-            )
-            assert on_verify(card) is False
-            return (False, card, None)
+        def fake_run(**kw):
+            seen.update(kw)
+            return (False, None, None)  # client rejected the pin
 
         monkeypatch.setattr(cli, "run_handshake_client", fake_run)
         monkeypatch.setenv("HERMES_ID_PASSPHRASE", "test-pass-1234")
@@ -835,15 +830,16 @@ class TestHandshakeCli:
             "handshake", "connect", "--dir", created,
             "--peer-did", "did:hermes:expected", "127.0.0.1:9487",
         ]) == 1
-        assert "Peer DID mismatch" in capsys.readouterr().out
+        assert seen["peer_did"] == "did:hermes:expected"
 
     def test_handshake_connect_verify_accepts_any_peer(self, created, capsys, monkeypatch):
-        """Without --peer-did the on_verify callback accepts any peer."""
+        """Without --peer-did the client gets an empty pin (accepts any)."""
         import hermes_id.cli as cli
 
+        seen = {}
+
         def fake_run(**kw):
-            on_verify = kw.get("on_verify")
-            assert on_verify is not None
+            seen.update(kw)
             from hermes_id.identity import IdentityCard
 
             card = IdentityCard(
@@ -854,12 +850,12 @@ class TestHandshakeCli:
                 assertion_method=[],
                 created="2026-08-04T00:00:00Z",
             )
-            assert on_verify(card) is True
             return (True, card, None)
 
         monkeypatch.setattr(cli, "run_handshake_client", fake_run)
         monkeypatch.setenv("HERMES_ID_PASSPHRASE", "test-pass-1234")
         assert main(["handshake", "connect", "--dir", created, "127.0.0.1:9487"]) == 0
+        assert seen["peer_did"] == ""
 
     def test_handshake_prompts_for_password(self, created, capsys, monkeypatch):
         """handshake falls back to getpass when no env/flag password."""
