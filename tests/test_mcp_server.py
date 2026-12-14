@@ -903,10 +903,14 @@ class TestModuleGuards:
         import subprocess
         import sys
 
+        # Modern import hook: find_spec (the legacy find_module hook is
+        # ignored on Python >=3.12, which made this test fail at baseline
+        # with HAS_MCP=True). Raising ImportError from find_spec for the
+        # 'mcp' package simulates an installed-but-broken SDK.
         script = (
             "import sys\n"
             "class Blocker:\n"
-            "    def find_module(self, name, path=None):\n"
+            "    def find_spec(self, name, path=None, target=None):\n"
             "        if name == 'mcp' or name.startswith('mcp.'):\n"
             "            raise ImportError('blocked for test')\n"
             "        return None\n"

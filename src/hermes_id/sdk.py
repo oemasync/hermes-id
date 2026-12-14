@@ -82,6 +82,23 @@ class AuthError(Exception):
 # Pure offline verification (FastAPI-free)
 # ---------------------------------------------------------------------------
 
+def _resolve_tls_verify(verify: bool | str) -> bool | str:
+    """Resolve TLS verify: explicit arg > HERMES_AUTH_VERIFY env > default.
+
+    Extracted so load_server_card / RevocationChecker / AuthFlow share one
+    implementation (GitRoll CRITICAL complexity in verify_token_offline's
+    sibling load_server_card; the env parsing was duplicated verbatim).
+    """
+    if verify is True and os.environ.get("HERMES_AUTH_VERIFY"):
+        env_verify = os.environ["HERMES_AUTH_VERIFY"].strip().lower()
+        if env_verify in ("false", "0", "no"):
+            return False
+        if env_verify in ("true", "1", "yes"):
+            return True
+        return env_verify  # CA bundle path
+    return verify
+
+
 def _card_public_key_bytes(card: IdentityCard) -> bytes | None:
     """Extract the raw Ed25519 public key bytes from an identity card."""
     pub_b64 = card.public_key_multibase
@@ -124,31 +141,58 @@ def verify_token_offline(
     Returns:
         The token payload dict if valid, ``None`` otherwise.
     """
+    card = _coerce_server_card(server_card)
+    if card is None:
+        return None
+
+    decoded = _decode_token_parts(token)
+    if decoded is None:
+        return None
+    payload_bytes, signature_bytes = decoded
+
+    if not _signature_valid(card, payload_bytes, signature_bytes):
+        return None
+
+    try:
+        payload = json.loads(payload_bytes.decode("utf-8"))
+    except Exception:
+        return None
+
+    return payload if _payload_fresh_and_scoped(payload, project, now) else None
+
+
+def _coerce_server_card(server_card) -> IdentityCard | None:
+    """Normalize str/dict/IdentityCard server cards; None on parse failure."""
     if isinstance(server_card, str):
         try:
-            server_card = IdentityCard.from_json(server_card)
+            return IdentityCard.from_json(server_card)
         except Exception:
             return None
     if isinstance(server_card, dict):
         try:
-            server_card = IdentityCard.from_json(json.dumps(server_card))
+            return IdentityCard.from_json(json.dumps(server_card))
         except Exception:
             return None
+    return server_card
 
+
+def _decode_token_parts(token: str) -> tuple[bytes, bytes] | None:
+    """Split+decode ``payload.sig``; None on any shape/encoding failure."""
     try:
         parts = token.split(".")
         if len(parts) != 2:
             return None
         payload_b64, sig_b64 = parts
-        payload_bytes = _unb64(payload_b64)
-        signature_bytes = _unb64(sig_b64)
+        return _unb64(payload_b64), _unb64(sig_b64)
     except Exception:
         return None
 
-    pub_raw = _card_public_key_bytes(server_card)
-    if pub_raw is None:
-        return None
 
+def _signature_valid(card: IdentityCard, payload_bytes: bytes, signature_bytes: bytes) -> bool:
+    """Verify the Ed25519 signature against the server card's key."""
+    pub_raw = _card_public_key_bytes(card)
+    if pub_raw is None:
+        return False
     try:
         from cryptography.exceptions import InvalidSignature
         from cryptography.hazmat.primitives.asymmetric import ed25519
@@ -157,24 +201,17 @@ def verify_token_offline(
         try:
             public_key.verify(signature_bytes, payload_bytes)
         except InvalidSignature:
-            return None
+            return False
     except Exception:
-        return None
+        return False
+    return True
 
-    try:
-        payload = json.loads(payload_bytes.decode("utf-8"))
-    except Exception:
-        return None
 
-    now = now if now is not None else time.time()
-    if payload.get("expires_at", 0) < now:
-        return None
-
-    # Audience enforcement — the P2 security fix
-    if project and payload.get("aud", "") != project:
-        return None
-
-    return payload
+def _payload_fresh_and_scoped(payload: dict, project: str | None, now: float | None) -> bool:
+    """Expiry + audience checks (audience enforcement is the P2 fix)."""
+    if payload.get("expires_at", 0) < (now if now is not None else time.time()):
+        return False
+    return not project or payload.get("aud", "") == project
 
 
 # ---------------------------------------------------------------------------
@@ -188,6 +225,14 @@ def default_card_cache_path(server_url: str, cache_dir: str | None = None) -> Pa
     base = Path(cache_dir or _DEFAULT_CARD_CACHE_DIR).expanduser()
     slug = hashlib.sha256(server_url.encode("utf-8")).hexdigest()[:16]
     return base / f"server-card-{slug}.json"
+
+
+def _cache_is_fresh(cache_file: Path, max_age: float) -> bool:
+    """True if the cache file's mtime is within max_age seconds."""
+    try:
+        return time.time() - cache_file.stat().st_mtime < max_age
+    except OSError:
+        return False
 
 
 def load_server_card(
@@ -232,15 +277,7 @@ def load_server_card(
     except ImportError as e:  # pragma: no cover
         raise AuthError("untrusted_server", "httpx is required to fetch the server card") from e
 
-    # TLS verification: explicit arg > HERMES_AUTH_VERIFY env > default True
-    if verify is True and os.environ.get("HERMES_AUTH_VERIFY"):
-        env_verify = os.environ["HERMES_AUTH_VERIFY"].strip().lower()
-        if env_verify in ("false", "0", "no"):
-            verify = False
-        elif env_verify in ("true", "1", "yes"):
-            verify = True
-        else:
-            verify = env_verify  # CA bundle path
+    verify = _resolve_tls_verify(verify)
 
     cache_file = Path(cache_path) if cache_path else default_card_cache_path(server_url)
 
@@ -281,13 +318,8 @@ def load_server_card(
 
     # 1. Fresh-enough cache?
     cached = _load_cache()
-    if cached is not None:
-        try:
-            mtime = cache_file.stat().st_mtime
-            if time.time() - mtime < max_age:
-                return cached
-        except OSError:
-            pass
+    if cached is not None and _cache_is_fresh(cache_file, max_age):
+        return cached
 
     # 2. Try the network
     try:
@@ -318,17 +350,7 @@ class RevocationChecker:
         timeout: float = _DEFAULT_TIMEOUT,
         verify: bool | str = True,
     ):
-        # TLS verification: explicit arg > HERMES_AUTH_VERIFY env > default
-        # True — same resolution as AuthClient / HermesIDAuth so a standalone
-        # RevocationChecker behaves identically to the middleware path.
-        if verify is True and os.environ.get("HERMES_AUTH_VERIFY"):
-            env_verify = os.environ["HERMES_AUTH_VERIFY"].strip().lower()
-            if env_verify in ("false", "0", "no"):
-                verify = False
-            elif env_verify in ("true", "1", "yes"):
-                verify = True
-            else:
-                verify = env_verify  # CA bundle path
+        verify = _resolve_tls_verify(verify)
         self._server_url = server_url.rstrip("/")
         self._ttl = ttl
         self._timeout = timeout

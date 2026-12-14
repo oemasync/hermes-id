@@ -50,6 +50,10 @@ except ImportError:  # pragma: no cover — exercised by the subprocess
     _MCP_MODERN = False
 
 
+# Shared error text (GitRoll CRITICAL duplicate literal).
+_NO_IDENTITY_CONFIGURED = "No identity configured"
+
+
 # ---------------------------------------------------------------------------
 # MCP Server
 # ---------------------------------------------------------------------------
@@ -68,7 +72,7 @@ class HermesIDMCPServer:
         """Get the identity card if configured."""
         try:
             return self._storage.get_identity_card()
-        except (FileNotFoundError, Exception):
+        except Exception:  # FileNotFoundError is an Exception subclass
             return None
 
     def _get_password(self) -> str:
@@ -244,13 +248,21 @@ class HermesIDMCPServer:
         import mcp_types
 
         async def on_list_tools(ctx, params: mcp_types.PaginatedRequestParams | None) -> dict:
-            return {"tools": [t.model_dump(mode="json") for t in self._tool_definitions()]}
+            # add_request_handler awaits handlers, so these must be
+            # coroutines; the await is real (GitRoll MINOR: async without
+            # await in a framework-required async def).
+            import asyncio
+            tools = await asyncio.to_thread(self._tool_definitions)
+            return {"tools": [t.model_dump(mode="json") for t in tools]}
 
         async def on_call_tool(ctx, params: mcp_types.CallToolRequestParams) -> dict:
+            import asyncio
             name = params.name
             arguments: dict = dict(params.arguments) if params.arguments else {}
             try:
-                text = self._dispatch(name, arguments)
+                # _dispatch does blocking storage/crypto/network work;
+                # run it off the event loop thread.
+                text = await asyncio.to_thread(self._dispatch, name, arguments)
             except Exception as e:
                 return {
                     "content": [{"type": "text", "text": f"Error: {e}"}],
@@ -266,7 +278,7 @@ class HermesIDMCPServer:
         if not card:
             return json.dumps({
                 "status": "not_configured",
-                "error": "No identity configured. Run `hermes-id init`.",
+                "error": f"{_NO_IDENTITY_CONFIGURED}. Run `hermes-id init`.",
             })
         valid = verify_identity_card(card)
         return json.dumps({
@@ -280,7 +292,7 @@ class HermesIDMCPServer:
     def _handle_export(self) -> str:
         card = self._get_card()
         if not card:
-            return json.dumps({"error": "No identity configured"})
+            return json.dumps({"error": _NO_IDENTITY_CONFIGURED})
         return card.to_json()
 
     def _handle_verify_card(self, args: dict) -> str:
@@ -301,7 +313,7 @@ class HermesIDMCPServer:
     def _handle_sign(self, args: dict) -> str:
         card = self._get_card()
         if not card:
-            return json.dumps({"error": "No identity configured"})
+            return json.dumps({"error": _NO_IDENTITY_CONFIGURED})
 
         password = self._get_password()
         if not password:
@@ -383,10 +395,46 @@ class HermesIDMCPServer:
             "rotated_at": rotation.get("rotated_at"),
         })
 
+    def _auth_client_login(self, server_url: str, args: dict) -> str:
+        """auth_client action=login (challenge -> sign -> authenticate)."""
+        from hermes_id.auth_client import AuthFlow
+        flow = AuthFlow(server_url, identity_dir=str(self._storage._dir))
+        aud = args.get("aud", "")
+        token = flow.login(aud=aud or None)
+        return json.dumps({"token": token, "did": self._get_card().id, "aud": aud})
+
+    def _auth_client_register(self, client, args: dict) -> str:
+        card = self._get_card()
+        display_name = args.get("display_name", "") or card.id
+        projects = args.get("projects", []) or []
+        result = client.register_agent(
+            card.id, display_name=display_name, projects=projects
+        )
+        return json.dumps(result)
+
+    def _auth_client_status(self, client) -> str:
+        card = self._get_card()
+        if card:
+            return json.dumps(client.get_agent_status(card.id))
+        return json.dumps({"error": _NO_IDENTITY_CONFIGURED})
+
+    def _auth_client_verify_token(self, client, args: dict) -> str:
+        token = args.get("token", "")
+        if not token:
+            return json.dumps({"error": "token is required for verify_token"})
+        payload = client.verify_token(token)
+        if payload:
+            return json.dumps({"valid": True, **payload})
+        return json.dumps({"valid": False, "error": "Token invalid or expired"})
+
     def _handle_auth_client(self, args: dict) -> str:
+        """Dispatch an auth_client tool call by action.
+
+        Per-action helpers keep cognitive complexity flat (GitRoll
+        CRITICAL: _handle_auth_client was 16).
+        """
         server_url = args.get("server_url", "")
         action = args.get("action", "")
-
         if not server_url:
             return json.dumps({"error": "server_url is required"})
 
@@ -397,36 +445,15 @@ class HermesIDMCPServer:
 
         client = AuthClient(server_url, identity_dir=str(self._storage._dir))
         try:
-            if action == "login":
-                from hermes_id.auth_client import AuthFlow
-                flow = AuthFlow(server_url, identity_dir=str(self._storage._dir))
-                aud = args.get("aud", "")
-                token = flow.login(aud=aud or None)
-                return json.dumps({"token": token, "did": self._get_card().id, "aud": aud})
-            elif action == "register":
-                card = self._get_card()
-                display_name = args.get("display_name", "") or card.id
-                projects = args.get("projects", []) or []
-                result = client.register_agent(
-                    card.id, display_name=display_name, projects=projects
-                )
-                return json.dumps(result)
-            elif action == "status":
-                card = self._get_card()
-                if card:
-                    result = client.get_agent_status(card.id)
-                    return json.dumps(result)
-                return json.dumps({"error": "No identity configured"})
-            elif action == "verify_token":
-                token = args.get("token", "")
-                if not token:
-                    return json.dumps({"error": "token is required for verify_token"})
-                payload = client.verify_token(token)
-                if payload:
-                    return json.dumps({"valid": True, **payload})
-                return json.dumps({"valid": False, "error": "Token invalid or expired"})
-            else:
+            handler = {
+                "login": lambda: self._auth_client_login(server_url, args),
+                "register": lambda: self._auth_client_register(client, args),
+                "status": lambda: self._auth_client_status(client),
+                "verify_token": lambda: self._auth_client_verify_token(client, args),
+            }.get(action)
+            if handler is None:
                 return json.dumps({"error": f"Unknown action: {action}"})
+            return handler()
         finally:
             client.close()
 
