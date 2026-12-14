@@ -438,3 +438,34 @@ class TestServerFinalRecv:
         t.join(timeout=4)
         assert not t.is_alive()  # server thread finished without propagating
         srv_sock.close()
+
+
+class TestHandleConnectionNonOkConfirm:
+    def test_non_ok_confirm_skips_final_recv(self, alice, bob, capsys):
+        """Responder sends an error confirm (status!=ok): no final recv.
+
+        Covers the false branch of the final-ack guard in
+        _handle_connection (812->exit) for full branch coverage.
+        """
+        alice_private, alice_card = alice
+        bob_private, bob_card = bob
+        port = _free_port()
+        stop = _start_server(bob, port, on_verify=lambda card: False)
+        try:
+            # Client sends a valid HELLO+AUTH; responder policy rejects ->
+            # error confirm; _handle_connection must not wait for a final ack.
+            s = socket.create_connection(("127.0.0.1", port), timeout=3)
+            from hermes_id.handshake import HandshakeProtocol, send_message
+
+            hp = HandshakeProtocol(alice_card, alice_private, is_responder=False)
+            send_message(s, hp.start())
+            challenge = recv_message(s)
+            send_message(s, hp.handle_message(challenge))
+            confirm = recv_message(s)
+            assert confirm.payload.get("status") != "ok"
+            s.close()
+            time.sleep(0.3)
+        finally:
+            stop.set()
+            time.sleep(0.2)
+

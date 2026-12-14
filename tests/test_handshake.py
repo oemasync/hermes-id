@@ -696,6 +696,75 @@ class TestConfirmErrorBranches:
         assert resp.msg_type == "error"
         assert "Cannot parse responder public key" in resp.payload["error"]
 
+    def test_confirm_peer_did_bound_to_wrong_party(self, alice, bob):
+        """Confirm payload peer_did naming someone else is rejected.
+
+        The responder signs {"peer_did": <initiator DID>}; a confirm bound
+        to a third party must fail even with a valid signature over it.
+        """
+        from hermes_id.crypto import _b64 as _c64
+        from hermes_id.crypto import sign as _sign
+
+        hp = self._initiator_at_auth_sent(alice)
+        bob_private, bob_card = bob
+        payload = {
+            "status": "ok",
+            "peer_did": "did:hermes:someoneelse",
+            "responder_x25519": "",
+        }
+        sig = _sign(bob_private, json.dumps(payload).encode("utf-8"))
+        resp = hp.handle_message(HandshakeMessage(
+            msg_type="confirm",
+            payload={
+                "identity_card": bob_card.to_json(),
+                "signature": _c64(sig),
+                **payload,
+            },
+        ))
+        assert resp.msg_type == "error"
+        assert "bound to wrong peer DID" in resp.payload["error"]
+
+    def test_confirm_expected_peer_did_mismatch(self, alice, bob):
+        """expected_peer_did pin mismatch rejects before signature checks."""
+        from hermes_id.crypto import _b64 as _c64
+        from hermes_id.crypto import sign as _sign
+
+        hp = self._initiator_at_auth_sent(alice)
+        hp.expected_peer_did = "did:hermes:not-bob"
+        bob_private, bob_card = bob
+        payload = {
+            "status": "ok",
+            "peer_did": alice[1].id,
+            "responder_x25519": "",
+        }
+        sig = _sign(bob_private, json.dumps(payload).encode("utf-8"))
+        resp = hp.handle_message(HandshakeMessage(
+            msg_type="confirm",
+            payload={
+                "identity_card": bob_card.to_json(),
+                "signature": _c64(sig),
+                **payload,
+            },
+        ))
+        assert resp.msg_type == "error"
+        assert "Peer DID mismatch" in resp.payload["error"]
+
+    def test_confirm_initiator_on_verify_rejection(self, alice, bob):
+        """Initiator-side on_verify returning False aborts the handshake."""
+        hp = self._initiator_at_auth_sent(alice)
+        hp.on_verify = lambda card: False
+        bob_private, bob_card = bob
+        resp = hp.handle_message(HandshakeMessage(
+            msg_type="confirm",
+            payload={
+                "identity_card": bob_card.to_json(),
+                "signature": "AAAA",
+                "peer_did": alice[1].id,
+            },
+        ))
+        assert resp.msg_type == "error"
+        assert "rejected by application policy" in resp.payload["error"]
+
     def test_confirm_bad_confirmation_signature(self, alice, bob):
         """A confirm signed by the WRONG key is rejected."""
         hp = self._initiator_at_auth_sent(alice)
