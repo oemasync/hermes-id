@@ -805,13 +805,17 @@ class AuthServer:
             # only mint tokens for projects they were approved for.
             agent_scope = row[2] or "project"
             agent_projects = json.loads(row[1]) if row[1] else []
-            if agent_scope == "project":
-                if req.aud and agent_projects and req.aud not in agent_projects:
-                    raise HTTPException(
-                        403,
-                        f"Agent is not approved for project '{req.aud}'. "
-                        f"Approved projects: {', '.join(agent_projects)}",
-                    )
+            if (
+                agent_scope == "project"
+                and req.aud
+                and agent_projects
+                and req.aud not in agent_projects
+            ):
+                raise HTTPException(
+                    403,
+                    f"Agent is not approved for project '{req.aud}'. "
+                    f"Approved projects: {', '.join(agent_projects)}",
+                )
 
             # 7. Verify challenge signature
             challenge = challenge_entry["challenge"]
