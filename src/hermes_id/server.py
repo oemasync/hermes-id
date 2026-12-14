@@ -689,8 +689,6 @@ class AuthServer:
     def _register_identity_routes(self) -> None:
         """Identity metadata routes."""
         app = self.app
-        rate_limit = self._check_rate_limit
-        authorize_admin = self._authorize_admin
 
         @app.get("/identity")
         def get_identity():
@@ -719,7 +717,6 @@ class AuthServer:
         """Challenge/authenticate routes."""
         app = self.app
         rate_limit = self._check_rate_limit
-        authorize_admin = self._authorize_admin
 
         @app.post("/challenge")
         def create_challenge(req: ChallengeRequest, request: Request):
@@ -866,7 +863,6 @@ class AuthServer:
         """Token verify/refresh/revoke routes."""
         app = self.app
         rate_limit = self._check_rate_limit
-        authorize_admin = self._authorize_admin
 
         @app.post("/verify")
         def verify_endpoint(req: VerifyRequest, request: Request):
