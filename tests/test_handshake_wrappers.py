@@ -78,23 +78,61 @@ class TestClientFailures:
         assert "Connection failed" in capsys.readouterr().out
 
     def test_wrong_peer_did_rejected(self, alice, bob, capsys):
-        """Client expects peer A but the responder is B → auth fails."""
+        """Client expects peer A but the responder is B → auth fails.
+
+        Regression (GitRoll MAJOR: unused ``peer_did``): the client now
+        enforces the expected responder DID itself instead of ignoring it.
+        """
         alice_private, alice_card = alice
         bob_private, bob_card = bob
         port = _free_port()
 
-        def on_verify(peer_card):
-            # Reject every peer — this makes the responder abort
-            return False
-
-        stop = _start_server(bob, port, on_verify=on_verify)
+        stop = _start_server(bob, port)
         try:
             success, peer, key = run_handshake_client(
                 alice_card, alice_private,
-                peer_did=bob_card.id,  # expected DID (client-side)
+                peer_did=alice_card.id,  # wrong: responder is Bob
                 host="127.0.0.1", port=port,
             )
-            # Server rejects the auth → client gets an error message
+            assert success is False
+            assert peer is None
+        finally:
+            stop.set()
+            time.sleep(0.2)
+
+    def test_correct_peer_did_accepted(self, alice, bob, capsys):
+        """Client expects Bob and the responder is Bob → auth succeeds."""
+        alice_private, alice_card = alice
+        bob_private, bob_card = bob
+        port = _free_port()
+
+        stop = _start_server(bob, port)
+        try:
+            success, peer, key = run_handshake_client(
+                alice_card, alice_private,
+                peer_did=bob_card.id,
+                host="127.0.0.1", port=port,
+            )
+            assert success is True
+            assert peer.id == bob_card.id
+        finally:
+            stop.set()
+            time.sleep(0.2)
+
+    def test_initiator_on_verify_rejection(self, alice, bob, capsys):
+        """Initiator-side on_verify returning False aborts the handshake."""
+        alice_private, alice_card = alice
+        bob_private, bob_card = bob
+        port = _free_port()
+
+        stop = _start_server(bob, port)
+        try:
+            success, peer, key = run_handshake_client(
+                alice_card, alice_private,
+                peer_did="",
+                host="127.0.0.1", port=port,
+                on_verify=lambda peer_card: False,
+            )
             assert success is False
         finally:
             stop.set()

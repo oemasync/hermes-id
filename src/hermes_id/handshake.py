@@ -186,6 +186,7 @@ class HandshakeProtocol:
     private_key: ed25519.Ed25519PrivateKey
     is_responder: bool = False
     peer_did: str = ""
+    expected_peer_did: str = ""
     on_verify: OnVerifyCallback | None = None
     on_confirm: OnConfirmCallback | None = None
 
@@ -407,6 +408,20 @@ class HandshakeProtocol:
         if not verify_identity_card(peer_card):
             return self._error("Responder identity card has invalid self-signature")
 
+        # Enforce the caller's expected responder DID. The ``peer_did``
+        # parameter of run_handshake_client() was previously accepted and
+        # silently ignored (GitRoll MAJOR: unused parameter) — a caller
+        # pinning a DID got no protection. Empty = any verified responder.
+        if self.expected_peer_did and peer_card.id != self.expected_peer_did:
+            return self._error(
+                f"Peer DID mismatch: expected {self.expected_peer_did}, "
+                f"got {peer_card.id}"
+            )
+
+        # Run the application-level verification callback if set
+        if self.on_verify and not self.on_verify(peer_card):
+            return self._error("Peer identity rejected by application policy")
+
         self._peer_card = peer_card
 
         # Verify the confirmation signature
@@ -424,7 +439,13 @@ class HandshakeProtocol:
         except Exception as e:
             return self._error(f"Cannot parse responder public key: {e}")
 
-        # Verify against the confirm payload (without signature field)
+        # Verify against the confirm payload (without signature field).
+        # The signed payload names the initiator as ``peer_did``; cross-check
+        # it against our own DID so a responder cannot bind the confirm to a
+        # third party.
+        payload_peer_did = msg.payload.get("peer_did")
+        if payload_peer_did is not None and payload_peer_did != self.identity_card.id:
+            return self._error("Responder confirmation bound to wrong peer DID")
         confirm_to_verify = json.dumps({
             "status": msg.payload.get("status"),
             "peer_did": msg.payload.get("peer_did"),
@@ -565,7 +586,7 @@ def recv_message(sock: socket.socket, timeout: float = _HANDSHAKE_TIMEOUT) -> Ha
     # Read 4-byte length prefix
     try:
         header = _recv_exact(sock, 4)
-    except (TimeoutError, OSError) as e:
+    except OSError as e:  # socket timeouts are OSError subclasses (TimeoutError)
         raise HandshakeError(f"Connection error: {e}") from e
 
     payload_len = struct.unpack("!I", header)[0]
@@ -576,7 +597,7 @@ def recv_message(sock: socket.socket, timeout: float = _HANDSHAKE_TIMEOUT) -> Ha
 
     try:
         payload = _recv_exact(sock, payload_len)
-    except (TimeoutError, OSError) as e:
+    except OSError as e:  # socket timeouts are OSError subclasses (TimeoutError)
         raise HandshakeError(f"Connection error: {e}") from e
 
     return HandshakeMessage.decode(header + payload)
@@ -686,6 +707,15 @@ def run_handshake_client(
 ) -> tuple[bool, IdentityCard | None, bytes | None]:
     """Connect to a handshake server and perform mutual authentication.
 
+    Args:
+        peer_did: Expected responder DID. When non-empty, the handshake
+            fails if the responder's verified identity card names a
+            different DID (previously accepted and ignored — GitRoll
+            MAJOR unused-parameter). Pass ``""`` to accept any responder
+            whose card self-verifies.
+        on_verify: Optional policy callback invoked with the responder's
+            verified card (initiator side; previously responder-only).
+
     Returns:
         Tuple of (success, peer_card, session_key).
     """
@@ -701,6 +731,7 @@ def run_handshake_client(
             identity_card=identity_card,
             private_key=private_key,
             is_responder=False,
+            expected_peer_did=peer_did,
             on_verify=on_verify,
             on_confirm=on_confirm,
         )

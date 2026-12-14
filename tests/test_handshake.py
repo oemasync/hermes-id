@@ -388,12 +388,9 @@ class TestHandshakeIntegration:
 
         stop_event.set()
 
-        # Will succeed in terms of protocol, but the application-level
-        # check (peer_did parameter) is handled by the callback, not
-        # the protocol itself
-        # In our implementation, we pass peer_did to the on_verify callback
-        assert success is True  # protocol succeeds
-        assert peer_card.id == bob_card.id  # peer is who they say they are
+        # peer_did is now enforced by the client (GitRoll MAJOR: it was
+        # accepted and ignored).
+        assert success is False  # peer_did enforced by client
 
 
 # ---------------------------------------------------------------------------
@@ -704,7 +701,7 @@ class TestConfirmErrorBranches:
         hp = self._initiator_at_auth_sent(alice)
         bob_private, bob_card = bob
         alice_private, _ = alice
-        payload = {"status": "ok", "peer_did": bob_card.id, "responder_x25519": ""}
+        payload = {"status": "ok", "peer_did": alice[1].id, "responder_x25519": ""}  # peer_did = initiator
         # Sign with alice's key instead of bob's
         from hermes_id.crypto import _b64 as _c64
         from hermes_id.crypto import sign as _sign
@@ -799,16 +796,18 @@ class TestAuthOnlyMode:
         )
         hp._state = hp._state.__class__.AUTH_SENT
         bob_private, bob_card = bob
+        # peer_did in the confirm payload names the initiator (Alice):
+        # the responder signs {"peer_did": <initiator id>}.
         confirm_payload = {
             "status": "ok",
-            "peer_did": bob_card.id,
+            "peer_did": alice[1].id,
             "responder_x25519": "",  # no session key exchange
         }
         # The confirm message must be signed over the exact same JSON shape
         # the protocol re-builds for verification.
         to_sign = json.dumps({
             "status": "ok",
-            "peer_did": bob_card.id,
+            "peer_did": alice[1].id,
             "responder_x25519": "",
         })
         sig = _sign(bob_private, to_sign.encode("utf-8"))
@@ -837,12 +836,12 @@ class TestAuthOnlyMode:
         bob_private, bob_card = bob
         confirm_payload = {
             "status": "ok",
-            "peer_did": bob_card.id,
+            "peer_did": alice[1].id,
             "responder_x25519": "",  # no session key exchange
         }
         to_sign = json.dumps({
             "status": "ok",
-            "peer_did": bob_card.id,
+            "peer_did": alice[1].id,
             "responder_x25519": "",
         })
         sig = _sign(bob_private, to_sign.encode("utf-8"))
@@ -876,12 +875,12 @@ class TestAuthOnlyMode:
         bob_private, bob_card = bob
         confirm_payload = {
             "status": "session_established",
-            "peer_did": bob_card.id,
+            "peer_did": alice[1].id,
             "responder_x25519": "%%%%not-base64%%%%",  # unparseable
         }
         to_sign = json.dumps({
             "status": "session_established",
-            "peer_did": bob_card.id,
+            "peer_did": alice[1].id,
             "responder_x25519": "%%%%not-base64%%%%",
         })
         sig = _sign(bob_private, to_sign.encode("utf-8"))
